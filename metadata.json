@@ -1,0 +1,6 @@
+{
+  "name": "ComputeShare AI",
+  "description": "Decentralized, community-powered AI computing platform using browser WebGPU and WebLLM for real distributed inference and virtual credit settlement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

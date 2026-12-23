@@ -1,0 +1,152 @@
+<div class="min-h-screen bg-[#0e1116] text-slate-100 flex">
+  <!-- Mobile Drawer Backdrop -->
+  @if (mobileNavOpen()) {
+    <div
+      class="fixed inset-0 z-40 bg-black/60 lg:hidden"
+      (click)="closeMobileNav()"
+      aria-hidden="true"
+    ></div>
+  }
+
+  <!-- Sidebar Navigation (260px fixed on desktop, slide-over on mobile) -->
+  <aside
+    class="fixed inset-y-0 left-0 z-50 w-[264px] shrink-0 border-r border-white/[0.08] bg-[#12161e] flex flex-col justify-between transition-transform duration-200 lg:static lg:translate-x-0"
+    [class]="mobileNavOpen() ? 'translate-x-0' : '-translate-x-full'"
+    aria-label="Primary navigation"
+  >
+    <div class="flex flex-col min-h-0">
+      <!-- Brand header -->
+      <div class="h-16 px-5 border-b border-white/[0.08] flex items-center justify-between">
+        <a
+          routerLink="/overview"
+          class="text-base font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0"
+        >
+          ComputeShare <span class="text-cyan-400">AI</span>
+        </a>
+        <button
+          type="button"
+          (click)="closeMobileNav()"
+          class="lg:hidden rounded-md p-1 text-slate-400 hover:text-slate-100"
+          aria-label="Close navigation menu"
+        >
+          <mat-icon class="!text-[20px]">close</mat-icon>
+        </button>
+      </div>
+
+      <!-- Primary Navigation Links -->
+      <nav class="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        @for (item of navItems; track item.route) {
+          <a
+            [routerLink]="item.route"
+            routerLinkActive="bg-blue-600/15 text-cyan-300 border-blue-500/30"
+            class="flex items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-[13px] font-medium text-slate-300 hover:bg-white/[0.04] hover:text-slate-100 transition-colors"
+          >
+            <mat-icon class="!text-[18px] shrink-0">{{ item.icon }}</mat-icon>
+            <span class="truncate">{{ item.label }}</span>
+          </a>
+        }
+
+        @if (api.isAdmin()) {
+          <div class="pt-3 mt-3 border-t border-white/[0.06]">
+            <a
+              routerLink="/admin"
+              routerLinkActive="bg-blue-600/15 text-cyan-300 border-blue-500/30"
+              class="flex items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-[13px] font-medium text-slate-300 hover:bg-white/[0.04] hover:text-slate-100 transition-colors"
+            >
+              <mat-icon class="!text-[18px] shrink-0">admin_panel_settings</mat-icon>
+              <span class="truncate">Admin Panel</span>
+            </a>
+          </div>
+        }
+      </nav>
+    </div>
+
+    <!-- Compact Worker & Node Footer Summary -->
+    <div class="border-t border-white/[0.08] p-4 space-y-2.5 text-xs">
+      <div class="flex items-center justify-between text-slate-400">
+        <span>Worker Status</span>
+        <span
+          class="font-mono capitalize"
+          [class]="
+            coordinator.workerState() === 'idle' || coordinator.workerState() === 'processing'
+              ? 'text-emerald-400'
+              : coordinator.workerState() === 'paused'
+                ? 'text-amber-400'
+                : 'text-slate-500'
+          "
+        >
+          {{ coordinator.workerState() }}
+        </span>
+      </div>
+
+      @if (coordinator.workerState() !== 'stopped') {
+        <button
+          type="button"
+          (click)="coordinator.stopWorker()"
+          class="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20 transition-colors"
+        >
+          <mat-icon class="!text-[15px]">stop</mat-icon>
+          <span>Emergency Stop GPU</span>
+        </button>
+      }
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 flex flex-col min-w-0">
+    <!-- Top Bar Contract: Breadcrumb Left, Account/Credits/Action Right -->
+    <header
+      class="sticky top-0 z-30 h-16 border-b border-white/[0.08] bg-[#0e1116]/95 backdrop-blur px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4"
+    >
+      <div class="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          (click)="toggleMobileNav()"
+          class="lg:hidden inline-flex items-center justify-center rounded-lg border border-white/[0.1] p-2 text-slate-300 hover:bg-white/[0.05]"
+          aria-label="Open navigation menu"
+        >
+          <mat-icon class="!text-[20px]">menu</mat-icon>
+        </button>
+
+        <div class="flex items-center gap-2 text-sm min-w-0">
+          <span class="hidden sm:inline text-slate-500 whitespace-nowrap">ComputeShare AI</span>
+          <span class="hidden sm:inline text-slate-600" aria-hidden="true">/</span>
+          <span class="font-medium text-slate-100 truncate">{{ currentSectionLabel() }}</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-4 shrink-0">
+        @if (api.user(); as user) {
+          <div class="hidden sm:flex items-center gap-3 text-xs text-slate-300">
+            <span class="font-mono tabular-nums text-cyan-300">
+              {{ user.creditBalance }} credits
+            </span>
+            <span class="text-slate-600" aria-hidden="true">·</span>
+            <span class="text-slate-300 max-w-[140px] truncate">{{ user.username }}</span>
+          </div>
+          <button
+            type="button"
+            (click)="signOut()"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#141922] px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-[#1a212e] transition-colors whitespace-nowrap shrink-0"
+          >
+            <mat-icon class="!text-[16px]">logout</mat-icon>
+            <span>Sign Out</span>
+          </button>
+        } @else {
+          <a
+            routerLink="/auth"
+            class="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0"
+          >
+            <mat-icon class="!text-[16px]">login</mat-icon>
+            <span>Sign In</span>
+          </a>
+        }
+      </div>
+    </header>
+
+    <!-- Routed Content Viewport -->
+    <main class="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+      <router-outlet />
+    </main>
+  </div>
+</div>
