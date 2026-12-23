@@ -579,17 +579,25 @@ export class AiChatPage implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
-    void this.api.refreshModels().then((models) => {
-      const first = models.find((m) => m.supported && m.enabled);
-      if (first) {
-        this.selectedModelId.set(first.id);
+    const hwPromise = this.inference.hardware().checked
+      ? Promise.resolve(this.inference.hardware())
+      : this.inference.detectHardware();
+
+    void Promise.all([this.api.refreshModels(), hwPromise]).then(([models, hw]) => {
+      const enabled = models.filter((m) => m.supported && m.enabled);
+      if (!hw.shaderF16) {
+        const f32 = enabled.find((m) => m.id.includes('f32'));
+        if (f32) {
+          this.selectedModelId.set(f32.id);
+          return;
+        }
+      }
+      if (enabled.length > 0) {
+        this.selectedModelId.set(enabled[0].id);
       }
     });
     void this.api.refreshNetwork();
     void this.refreshJobs();
-    if (!this.inference.hardware().checked) {
-      void this.inference.detectHardware();
-    }
 
     this.pollTimer = setInterval(() => {
       void this.pollActiveDistributedTurns();

@@ -438,16 +438,23 @@ export class ContributePage implements OnInit {
   );
 
   ngOnInit(): void {
-    void this.api.refreshModels().then((models) => {
+    const hwPromise = this.inference.hardware().checked
+      ? Promise.resolve(this.inference.hardware())
+      : this.inference.detectHardware();
+
+    void Promise.all([this.api.refreshModels(), hwPromise]).then(([models, hw]) => {
+      const supported = models.filter((m) => m.supported && m.enabled);
       const supportedIds = models.filter((m) => m.supported).map((m) => m.id);
-      if (supportedIds.length > 0 && !supportedIds.includes(this.selectedModelId())) {
-        this.selectedModelId.set(supportedIds[0]);
+      if (!hw.shaderF16) {
+        const f32 = supported.find((m) => m.id.includes('f32'));
+        if (f32) {
+          this.selectedModelId.set(f32.id);
+        }
+      } else if (supported.length > 0 && !supported.some((m) => m.id === this.selectedModelId())) {
+        this.selectedModelId.set(supported[0].id);
       }
       void this.inference.refreshCacheStatus(supportedIds);
     });
-    if (!this.inference.hardware().checked) {
-      void this.inference.detectHardware();
-    }
   }
 
   async reprobeHardware(): Promise<void> {

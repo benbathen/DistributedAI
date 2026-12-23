@@ -28,9 +28,31 @@ import {WorkerCoordinator} from '../services/worker-coordinator';
         </button>
       </div>
 
+      @if (inference.hardware().checked) {
+        <div
+          class="rounded-xl border border-white/[0.08] bg-[#141922] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="text-slate-400">Detected GPU:</span>
+            <span class="font-mono text-slate-100">{{ inference.hardware().gpuDescription }}</span>
+            <span class="text-slate-600" aria-hidden="true">·</span>
+            <span class="font-mono" [class]="inference.hardware().shaderF16 ? 'text-emerald-400' : 'text-amber-400'">
+              shader-f16: {{ inference.hardware().shaderF16 ? 'supported' : 'not supported (use q4f32)' }}
+            </span>
+            <span class="text-slate-600" aria-hidden="true">·</span>
+            <span class="font-mono tabular-nums text-slate-300">
+              Max Buffer: {{ inference.hardware().maxBufferMb }} MB
+            </span>
+          </div>
+          @if (!inference.hardware().adapterAvailable) {
+            <span class="text-red-400 font-medium">WebGPU unavailable</span>
+          }
+        </div>
+      }
+
       @if (actionError()) {
         <div
-          class="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+          class="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200 break-words"
           role="alert"
         >
           {{ actionError() }}
@@ -147,7 +169,7 @@ import {WorkerCoordinator} from '../services/worker-coordinator';
                   </div>
                 </div>
 
-                <div class="flex items-center gap-4 text-xs text-slate-400 pt-1">
+                <div class="flex flex-wrap items-center gap-4 text-xs text-slate-400 pt-1">
                   <span>License: {{ model.license }}</span>
                   <a
                     [href]="model.licenseUrl"
@@ -165,6 +187,13 @@ import {WorkerCoordinator} from '../services/worker-coordinator';
                   >
                     Model Weights
                   </a>
+                  @if (inference.hardware().checked && inference.hardware().adapterAvailable) {
+                    @if (model.id.includes('f16') && !inference.hardware().shaderF16) {
+                      <span class="font-mono text-amber-400">Requires shader-f16 GPU</span>
+                    } @else if (model.id.includes('f32') && !inference.hardware().shaderF16) {
+                      <span class="font-mono text-emerald-400">Compatible with your GPU</span>
+                    }
+                  }
                 </div>
               </div>
 
@@ -188,6 +217,7 @@ import {WorkerCoordinator} from '../services/worker-coordinator';
                       !model.enabled ||
                       !coordinator.downloadConsentGranted() ||
                       !inference.hardware().adapterAvailable ||
+                      (model.id.includes('f16') && !inference.hardware().shaderF16) ||
                       !!inference.loadingModelId() ||
                       coordinator.workerState() !== 'stopped'
                     "
@@ -198,9 +228,13 @@ import {WorkerCoordinator} from '../services/worker-coordinator';
                       {{
                         inference.loadingModelId() === model.id
                           ? 'Loading...'
-                          : inference.cachedModels()[model.id]
-                            ? 'Load Cached Model'
-                            : 'Download & Load'
+                          : model.id.includes('f16') &&
+                              inference.hardware().checked &&
+                              !inference.hardware().shaderF16
+                            ? 'Requires shader-f16'
+                            : inference.cachedModels()[model.id]
+                              ? 'Load Cached Model'
+                              : 'Download & Load'
                       }}
                     </span>
                   </button>

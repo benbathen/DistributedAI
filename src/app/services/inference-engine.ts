@@ -205,7 +205,7 @@ export class WebLlmInference implements InferenceEngine {
       const recommendations: string[] = [];
       if (!shaderF16) {
         recommendations.push(
-          'Your GPU adapter did not report shader-f16 support. q4f16 models may fail or require f32 fallback drivers.',
+          'Your GPU is WebGPU-ready but does not expose the shader-f16 extension (normal on NVIDIA Pascal / Quadro P-series GPUs). Use the q4f32 Qwen 2.5 models for full GPU acceleration.',
         );
       }
       if (maxBufferMb < 1024) {
@@ -278,13 +278,52 @@ export class WebLlmInference implements InferenceEngine {
     this.cachedModels.set(statusMap);
   }
 
+  private useIndexedDbCache = false;
+
+  private extractErrorMessage(err: unknown, fallback: string): string {
+    if (typeof err === 'string' && err.trim().length > 0) {
+      return err.trim();
+    }
+    if (err instanceof Error && err.message.trim().length > 0) {
+      return err.message.trim();
+    }
+    if (err && typeof err === 'object' && 'message' in err) {
+      const m = String((err as {message?: unknown}).message ?? '').trim();
+      if (m) {
+        return m;
+      }
+    }
+    const asStr = String(err ?? '').trim();
+    return asStr && asStr !== '[object Object]' ? asStr : fallback;
+  }
+
+  private async getAppConfig(webllm: WebLlmRuntimeModule) {
+    if (!this.useIndexedDbCache) {
+      try {
+        if (typeof caches === 'undefined') {
+          this.useIndexedDbCache = true;
+        } else {
+          const testCache = await caches.open('computeshare-probe');
+          void testCache;
+        }
+      } catch {
+        this.useIndexedDbCache = true;
+      }
+    }
+    return {
+      ...webllm.prebuiltAppConfig,
+      useIndexedDBCache: this.useIndexedDbCache,
+    };
+  }
+
   async isModelCached(modelId: string): Promise<boolean> {
     if (!this.isBrowser) {
       return false;
     }
     try {
       const webllm = await this.getWebLlmModule();
-      return await webllm.hasModelInCache(modelId, webllm.prebuiltAppConfig);
+      const appConfig = await this.getAppConfig(webllm);
+      return await webllm.hasModelInCache(modelId, appConfig);
     } catch {
       return false;
     }
@@ -301,6 +340,13 @@ export class WebLlmInference implements InferenceEngine {
       const errMsg =
         hw.errorReason ||
         'WebGPU hardware acceleration is unavailable. Cannot load model without WebGPU.';
+      this.lastError.set(errMsg);
+      throw new Error(errMsg);
+    }
+
+    if (modelId.includes('f16') && !hw.shaderF16) {
+      const errMsg =
+        `Your GPU adapter (${hw.gpuDescription}) does not advertise the WebGPU "shader-f16" extension required by ${modelId}. Try "Qwen 2.5 0.5B Instruct (q4f32)" instead.`;
       this.lastError.set(errMsg);
       throw new Error(errMsg);
     }
@@ -331,21 +377,72 @@ export class WebLlmInference implements InferenceEngine {
       timeElapsedSec: 0,
     });
 
-    try {
+    const tryInitWithConfig = async (useIndexedDBCache: boolean): Promise<MLCEngineInterface> => {
       const worker = new Worker('/webllm.worker.js', {type: 'module'});
       this.workerInstance = worker;
 
-      const engine = await webllm.CreateWebWorkerMLCEngine(worker, modelId, {
-        appConfig: webllm.prebuiltAppConfig,
-        initProgressCallback: (report: InitProgressReport) => {
+      let workerErrorReject: ((reason: Error) => void) | null = null;
+      const workerErrorPromise = new Promise<never>((_resolve, reject) => {
+        workerErrorReject = reject;
+      });
+
+      worker.onerror = (ev) => {
+        workerErrorReject?.(
+          new Error(ev.message || 'WebLLM Web Worker crashed while initializing.'),
+        );
+      };
+      worker.onmessageerror = () => {
+        workerErrorReject?.(new Error('WebLLM Web Worker message serialization failed.'));
+      };
+
+      const appConfig = {
+        ...webllm.prebuiltAppConfig,
+        useIndexedDBCache,
+      };
+
+      return Promise.race([
+        webllm.CreateWebWorkerMLCEngine(worker, modelId, {
+          appConfig,
+          initProgressCallback: (report: InitProgressReport) => {
+            this.loadProgress.set({
+              modelId,
+              progress: Math.max(0, Math.min(1, report.progress ?? 0)),
+              text: report.text || 'Loading model weights into WebGPU memory...',
+              timeElapsedSec: report.timeElapsed ?? 0,
+            });
+          },
+        }),
+        workerErrorPromise,
+      ]);
+    };
+
+    try {
+      const initialConfig = await this.getAppConfig(webllm);
+      let engine: MLCEngineInterface;
+
+      try {
+        engine = await tryInitWithConfig(Boolean(initialConfig.useIndexedDBCache));
+      } catch (firstErr) {
+        const firstMsg = this.extractErrorMessage(firstErr, '');
+        // If Cache API fails inside an embedded iframe/origin, retry automatically with IndexedDB cache
+        if (
+          !initialConfig.useIndexedDBCache &&
+          /cache|security|storage|quota|operation is insecure/i.test(firstMsg)
+        ) {
+          await this.unload();
+          this.loadingModelId.set(modelId);
+          this.useIndexedDbCache = true;
           this.loadProgress.set({
             modelId,
-            progress: Math.max(0, Math.min(1, report.progress ?? 0)),
-            text: report.text || 'Loading model weights into WebGPU memory...',
-            timeElapsedSec: report.timeElapsed ?? 0,
+            progress: 0,
+            text: 'Cache API restricted in this browser context; retrying with IndexedDB model cache...',
+            timeElapsedSec: 0,
           });
-        },
-      });
+          engine = await tryInitWithConfig(true);
+        } else {
+          throw firstErr;
+        }
+      }
 
       this.engine = engine;
       this.loadedModelId.set(modelId);
@@ -355,10 +452,10 @@ export class WebLlmInference implements InferenceEngine {
       await this.unload();
       this.loadingModelId.set(null);
       this.loadProgress.set(null);
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Failed to load WebLLM model into WebGPU memory.';
+      const msg = this.extractErrorMessage(
+        err,
+        'Failed to load WebLLM model into WebGPU memory.',
+      );
       this.lastError.set(msg);
       throw new Error(msg);
     }
@@ -432,7 +529,7 @@ export class WebLlmInference implements InferenceEngine {
         tokensPerSec,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'WebGPU inference failed.';
+      const msg = this.extractErrorMessage(err, 'WebGPU inference failed.');
       this.lastError.set(msg);
       throw new Error(msg);
     } finally {
@@ -478,7 +575,8 @@ export class WebLlmInference implements InferenceEngine {
       await this.unload();
     }
     const webllm = await this.getWebLlmModule();
-    await webllm.deleteModelAllInfoInCache(modelId, webllm.prebuiltAppConfig);
+    const appConfig = await this.getAppConfig(webllm);
+    await webllm.deleteModelAllInfoInCache(modelId, appConfig);
     this.cachedModels.update((map) => ({...map, [modelId]: false}));
   }
 }
